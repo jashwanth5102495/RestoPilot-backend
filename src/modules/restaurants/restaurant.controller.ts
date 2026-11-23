@@ -163,6 +163,7 @@ export class RestaurantController {
         startTime,
         endTime,
         isTest: true,
+        isShift2: requestedShift === 'SHIFT_2',
       });
 
       return res.status(200).json({
@@ -281,6 +282,7 @@ export class RestaurantController {
         isTest: true,
         forceChannel: 'WHATSAPP',
         overrideWhatsAppPhone: targetPhone,
+        isShift2: requestedShift === 'SHIFT_2',
       });
 
       return res.status(200).json({
