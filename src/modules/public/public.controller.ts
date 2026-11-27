@@ -57,7 +57,6 @@ export class PublicController {
       const activeCategoryIds = categories.map(c => c._id);
       let dishes = await Dish.find({ 
         restaurantId: restaurant._id, 
-        isAvailable: { $ne: false }, 
         isDeleted: { $ne: true },
         categoryId: { $in: activeCategoryIds }
       })
@@ -423,7 +422,6 @@ export class PublicController {
       const activeCategoryIds = categories.map(c => c._id);
       let dishes = await Dish.find({ 
         restaurantId: restaurant._id, 
-        isAvailable: { $ne: false }, 
         isDeleted: { $ne: true },
         categoryId: { $in: activeCategoryIds }
       })
@@ -552,7 +550,6 @@ export class PublicController {
       const activeCategoryIds = categories.map(c => c._id);
       let dishes = await Dish.find({ 
         restaurantId: restaurant._id, 
-        isAvailable: { $ne: false }, 
         isDeleted: { $ne: true },
         categoryId: { $in: activeCategoryIds }
       })
@@ -835,6 +832,16 @@ export class PublicController {
       dish.isAvailable = isAvailable;
       await dish.save();
 
+      try {
+        const { emitToTenant } = await import('../../shared/utils/socket');
+        emitToTenant(restaurant._id.toString(), 'dish_availability_changed', { 
+          dishId: dish._id.toString(), 
+          isAvailable: dish.isAvailable 
+        });
+      } catch (sockErr) {
+        // Non-blocking socket emission
+      }
+
       res.status(200).json({ success: true, data: dish });
     } catch (error) {
       next(error);
@@ -1074,7 +1081,6 @@ export class PublicController {
       const activeCategoryIds = categories.map(c => c._id);
       let dishes = await Dish.find({ 
         restaurantId: restaurant._id, 
-        isAvailable: { $ne: false }, 
         isDeleted: { $ne: true },
         categoryId: { $in: activeCategoryIds }
       })
