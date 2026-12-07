@@ -1,4 +1,7 @@
 import mongoose from 'mongoose';
+import os from 'os';
+import path from 'path';
+import fs from 'fs';
 import { Request, Response, NextFunction } from 'express';
 import { Restaurant } from '../restaurants/restaurant.model';
 import { Dish } from '../dishes/dish.model';
@@ -647,6 +650,205 @@ export class PublicController {
     }
   }
 
+  private static async attachTableInfo(order: any) {
+    if (!order) return order;
+    const plain = typeof order.toObject === 'function' ? order.toObject() : { ...order };
+    if (plain.tableName) return plain;
+    if (plain.tableId) {
+      if (typeof plain.tableId === 'object' && (plain.tableId.name || plain.tableId.tableNumber)) {
+        plain.tableName = plain.tableId.name || `Table ${plain.tableId.tableNumber}`;
+        plain.tableNumber = plain.tableId.tableNumber;
+        return plain;
+      }
+      try {
+        const { Table } = await import('../tables/table.model');
+        const table = await Table.findById(plain.tableId).select('name tableNumber').lean();
+        if (table) {
+          plain.tableName = table.name || (table.tableNumber !== undefined ? `Table ${table.tableNumber}` : '');
+          plain.tableNumber = table.tableNumber;
+        }
+      } catch {}
+    }
+    return plain;
+  }
+
+  private static async adjustOrderItemsAtBilling(
+    restaurant: any,
+    order: any,
+    payload: { dishId?: string; dishName?: string; quantityChange?: number; removeAll?: boolean }
+  ) {
+    if (order.orderStatus === OrderStatus.COMPLETED || order.orderStatus === OrderStatus.CANCELLED) {
+      throw new Error('Cannot modify a completed or cancelled order');
+    }
+
+    const { dishId, dishName, quantityChange = 0, removeAll = false } = payload;
+    const itemIndex = (order.items || []).findIndex((item: any) => {
+      if (dishId && item.dishId?.toString() === dishId.toString()) return true;
+      if (dishName && item.dishName === dishName) return true;
+      return false;
+    });
+
+    if (itemIndex === -1) {
+      throw new Error('Item not found in this order');
+    }
+
+    const targetItem = order.items[itemIndex];
+    const currentQty = Number(targetItem.quantity || 1);
+    const delta = removeAll ? -currentQty : Number(quantityChange || 0);
+    const newQty = currentQty + delta;
+
+    if (delta < 0) {
+      const removedQty = Math.min(currentQty, Math.abs(delta));
+      if (!Array.isArray(order.removedItems)) {
+        order.removedItems = [];
+      }
+      order.removedItems.push({
+        dishId: targetItem.dishId,
+        dishName: targetItem.dishName,
+        quantity: removedQty,
+        unitPrice: targetItem.unitPrice,
+        taxRate: targetItem.taxRate ?? 5,
+        lineTotal: Number((Number(targetItem.unitPrice || 0) * removedQty).toFixed(2)),
+        removedAt: new Date(),
+        reason: 'REMOVED_AT_BILLING',
+      });
+      order.orderActivity.push({
+        action: 'ITEM_REMOVED_AT_BILLING',
+        timestamp: new Date(),
+        details: `Cashier removed ${removedQty}x ${targetItem.dishName}`,
+      } as any);
+    } else if (delta > 0) {
+      order.orderActivity.push({
+        action: 'ITEM_UPDATED_AT_BILLING',
+        timestamp: new Date(),
+        details: `Cashier increased ${targetItem.dishName} by ${delta}`,
+      } as any);
+    }
+
+    if (newQty <= 0) {
+      order.items.splice(itemIndex, 1);
+    } else {
+      order.items[itemIndex].quantity = newQty;
+      order.items[itemIndex].lineTotal = Number((Number(order.items[itemIndex].unitPrice || 0) * newQty).toFixed(2));
+    }
+
+    // Keep pendingKitchenItems aligned if item was still pending
+    if (Array.isArray(order.pendingKitchenItems) && order.pendingKitchenItems.length > 0 && delta < 0) {
+      const pendingIdx = order.pendingKitchenItems.findIndex((p: any) =>
+        (dishId && p.dishId?.toString() === dishId.toString()) || (dishName && p.dishName === dishName)
+      );
+      if (pendingIdx > -1) {
+        const pNewQty = Number(order.pendingKitchenItems[pendingIdx].quantity || 0) + delta;
+        if (pNewQty <= 0) {
+          order.pendingKitchenItems.splice(pendingIdx, 1);
+        } else {
+          order.pendingKitchenItems[pendingIdx].quantity = pNewQty;
+          order.pendingKitchenItems[pendingIdx].lineTotal = Number(
+            (Number(order.pendingKitchenItems[pendingIdx].unitPrice || 0) * pNewQty).toFixed(2)
+          );
+        }
+      }
+    }
+
+    // Recalculate totals cleanly
+    order.subtotal = Number(
+      (order.items || []).reduce((sum: number, item: any) => sum + Number(item.lineTotal || 0), 0).toFixed(2)
+    );
+    order.cgst = Number(
+      (order.items || [])
+        .reduce((sum: number, item: any) => sum + Number(((Number(item.lineTotal || 0) * ((item.taxRate ?? 5) / 2)) / 100).toFixed(2)), 0)
+        .toFixed(2)
+    );
+    order.sgst = Number(
+      (order.items || [])
+        .reduce((sum: number, item: any) => sum + Number(((Number(item.lineTotal || 0) * ((item.taxRate ?? 5) / 2)) / 100).toFixed(2)), 0)
+        .toFixed(2)
+    );
+    order.tax = Number((order.cgst + order.sgst).toFixed(2));
+    order.total = Math.max(0, Number((order.subtotal + order.tax - Number(order.discount || 0)).toFixed(2)));
+
+    await order.save();
+
+    try {
+      const { emitToTenant } = await import('../../shared/utils/socket');
+      emitToTenant(restaurant._id.toString(), 'order_updated', { order });
+    } catch {}
+
+    return PublicController.attachTableInfo(order);
+  }
+
+  static async updateBillingTableOrderItems(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { slug, tableId } = req.params;
+      const { dishId, dishName, quantityChange, removeAll } = req.body;
+
+      const restaurant = await Restaurant.findOne(PublicController.getRestaurantSlugFilter(slug, 'billingSlug'));
+      if (!restaurant) {
+        return res.status(404).json({ success: false, message: 'Billing portal not found or disabled' });
+      }
+
+      const order = await Order.findOne({
+        restaurantId: restaurant._id,
+        tableId: tableId as string,
+        orderStatus: { $nin: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+      });
+
+      if (!order) {
+        return res.status(404).json({ success: false, message: 'No active order found for this table' });
+      }
+
+      const updated = await PublicController.adjustOrderItemsAtBilling(restaurant, order, {
+        dishId,
+        dishName,
+        quantityChange,
+        removeAll,
+      });
+
+      res.status(200).json({ success: true, data: updated });
+    } catch (error: any) {
+      if (error?.message === 'Item not found in this order' || error?.message === 'Cannot modify a completed or cancelled order') {
+        return res.status(400).json({ success: false, message: error.message });
+      }
+      next(error);
+    }
+  }
+
+  static async updateBillingQrOrderItems(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { slug, orderId } = req.params;
+      const { dishId, dishName, quantityChange, removeAll } = req.body;
+
+      const restaurant = await Restaurant.findOne(PublicController.getRestaurantSlugFilter(slug, 'billingSlug'));
+      if (!restaurant) {
+        return res.status(404).json({ success: false, message: 'Billing portal not found or disabled' });
+      }
+
+      const order = await Order.findOne({
+        _id: orderId,
+        restaurantId: restaurant._id,
+        orderStatus: { $nin: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+      });
+
+      if (!order) {
+        return res.status(404).json({ success: false, message: 'Active QR order not found' });
+      }
+
+      const updated = await PublicController.adjustOrderItemsAtBilling(restaurant, order, {
+        dishId,
+        dishName,
+        quantityChange,
+        removeAll,
+      });
+
+      res.status(200).json({ success: true, data: updated });
+    } catch (error: any) {
+      if (error?.message === 'Item not found in this order' || error?.message === 'Cannot modify a completed or cancelled order') {
+        return res.status(400).json({ success: false, message: error.message });
+      }
+      next(error);
+    }
+  }
+
   static async generateBillingBill(req: Request, res: Response, next: NextFunction) {
     try {
       const { slug, tableId } = req.params;
@@ -667,7 +869,8 @@ export class PublicController {
       }
 
       if (order.billRequestStatus === 'APPROVED') {
-        return res.status(200).json({ success: true, data: order, message: 'Bill already generated for this table' });
+        const enriched = await PublicController.attachTableInfo(order);
+        return res.status(200).json({ success: true, data: enriched, message: 'Bill already generated for this table' });
       }
 
       if (order.billRequestStatus !== 'REQUESTED') {
@@ -681,7 +884,8 @@ export class PublicController {
       const { emitToTenant } = await import('../../shared/utils/socket');
       emitToTenant(restaurant._id.toString(), 'order_status_updated', order);
 
-      res.status(200).json({ success: true, data: order });
+      const enriched = await PublicController.attachTableInfo(order);
+      res.status(200).json({ success: true, data: enriched });
     } catch (error) {
       next(error);
     }
@@ -747,7 +951,8 @@ export class PublicController {
       const { emitToTenant } = await import('../../shared/utils/socket');
       emitToTenant(restaurant._id.toString(), 'order_status_updated', updatedOrder);
 
-      res.status(200).json({ success: true, data: updatedOrder });
+      const enriched = await PublicController.attachTableInfo(updatedOrder);
+      res.status(200).json({ success: true, data: enriched });
     } catch (error) {
       next(error);
     }
@@ -779,7 +984,8 @@ export class PublicController {
         }).sort({ updatedAt: -1 });
 
         if (recentlyCompleted) {
-          return res.status(200).json({ success: true, data: recentlyCompleted, message: 'Table order was already settled' });
+          const enrichedRecent = await PublicController.attachTableInfo(recentlyCompleted);
+          return res.status(200).json({ success: true, data: enrichedRecent, message: 'Table order was already settled' });
         }
         return res.status(404).json({ success: false, message: 'No active order found for this table' });
       }
@@ -808,7 +1014,8 @@ export class PublicController {
       const { emitToTenant } = await import('../../shared/utils/socket');
       emitToTenant(restaurant._id.toString(), 'order_status_updated', updatedOrder);
 
-      res.status(200).json({ success: true, data: updatedOrder });
+      const enriched = await PublicController.attachTableInfo(updatedOrder);
+      res.status(200).json({ success: true, data: enriched });
     } catch (error) {
       next(error);
     }
@@ -1367,12 +1574,25 @@ export class PublicController {
         .limit(100)
         .lean();
 
+      const { Table } = await import('../tables/table.model');
+      const tables = await Table.find({ restaurantId: restaurant._id }).select('_id name tableNumber').lean();
+      const tableMap = new Map(
+        tables.map((t: any) => [
+          t._id.toString(),
+          {
+            tableName: t.name || (t.tableNumber !== undefined ? `Table ${t.tableNumber}` : ''),
+            tableNumber: t.tableNumber,
+          },
+        ])
+      );
+
       const historyList: any[] = [];
       const seenOrderIds = new Set<string>();
 
       for (const b of bills) {
         const matchedOrder = b.orderId ? orderMap.get(b.orderId.toString()) : null;
         if (b.orderId) seenOrderIds.add(b.orderId.toString());
+        const tableInfo = matchedOrder?.tableId ? tableMap.get(matchedOrder.tableId.toString()) : undefined;
 
         historyList.push({
           _id: b._id,
@@ -1392,13 +1612,15 @@ export class PublicController {
           paymentStatus: b.paymentStatus,
           status: b.status,
           customerInfo: matchedOrder?.customerInfo,
-          tableName: matchedOrder?.tableId ? (matchedOrder as any).tableName : '',
+          tableName: (matchedOrder as any)?.tableName || tableInfo?.tableName || '',
+          tableNumber: tableInfo?.tableNumber,
           orderSource: matchedOrder?.orderSource || 'IN_STORE'
         });
       }
 
       for (const o of completedOrders) {
         if (!seenOrderIds.has(o._id.toString())) {
+          const tableInfo = o.tableId ? tableMap.get(o.tableId.toString()) : undefined;
           historyList.push({
             _id: o._id,
             orderId: o._id,
@@ -1416,7 +1638,8 @@ export class PublicController {
             paymentStatus: o.paymentStatus || 'PAID',
             status: 'ACTIVE',
             customerInfo: o.customerInfo,
-            tableName: (o as any).tableName || '',
+            tableName: (o as any).tableName || tableInfo?.tableName || '',
+            tableNumber: tableInfo?.tableNumber,
             orderSource: o.orderSource || 'IN_STORE'
           });
         }
@@ -1430,6 +1653,170 @@ export class PublicController {
       });
     } catch (error) {
       next(error);
+    }
+  }
+
+  static async sendBillToCustomerWhatsApp(req: Request, res: Response, next: NextFunction) {
+    let tempPdfPath = '';
+    try {
+      const { slug } = req.params;
+      const { phone, orderId, billId } = req.body;
+
+      if (!phone || !String(phone).trim()) {
+        return res.status(400).json({ success: false, message: 'Customer WhatsApp phone number is required.' });
+      }
+
+      const restaurant = await Restaurant.findOne(PublicController.getRestaurantSlugFilter(slug, 'billingSlug')).lean();
+      if (!restaurant) {
+        return res.status(404).json({ success: false, message: 'Billing portal not found or disabled' });
+      }
+
+      const { Bill } = await import('../billing/bill.model');
+      let billDoc: any = null;
+      let orderDoc: any = null;
+
+      if (billId && mongoose.Types.ObjectId.isValid(String(billId))) {
+        billDoc = await Bill.findOne({ _id: billId, restaurantId: restaurant._id }).lean();
+        if (billDoc?.orderId) {
+          orderDoc = await Order.findOne({ _id: billDoc.orderId, restaurantId: restaurant._id }).lean();
+        }
+      }
+
+      if (!orderDoc && orderId && mongoose.Types.ObjectId.isValid(String(orderId))) {
+        orderDoc = await Order.findOne({ _id: orderId, restaurantId: restaurant._id }).lean();
+        if (orderDoc && !billDoc) {
+          billDoc = await Bill.findOne({ orderId: orderDoc._id, restaurantId: restaurant._id }).lean();
+        }
+      }
+
+      if (!orderDoc && !billDoc) {
+        return res.status(404).json({ success: false, message: 'Order or bill not found for this restaurant.' });
+      }
+
+      let tableName = '';
+      const tableId = orderDoc?.tableId;
+      if (tableId) {
+        const { Table } = await import('../tables/table.model');
+        const tbl = await Table.findById(tableId).select('name tableNumber').lean();
+        if (tbl) {
+          tableName = tbl.name || (tbl.tableNumber !== undefined ? `Table ${tbl.tableNumber}` : '');
+        }
+      }
+
+      const billNumber = billDoc?.billNumber || orderDoc?.orderNumber || 'BILL';
+      const orderNumber = orderDoc?.orderNumber || billDoc?.billNumber || billNumber;
+      const rawItems = (billDoc?.items?.length ? billDoc.items : orderDoc?.items) || [];
+      const items = rawItems.map((it: any) => ({
+        name: it.dishName || it.name || 'Item',
+        unitPrice: Number(it.unitPrice || it.price || 0),
+        quantity: Number(it.quantity || 1),
+        lineTotal: Number(it.lineTotal ?? Number(it.unitPrice || it.price || 0) * Number(it.quantity || 1)),
+      }));
+
+      const subtotal = Number(billDoc?.subtotal ?? orderDoc?.subtotal ?? 0);
+      const discount = Number(billDoc?.discount ?? orderDoc?.discount ?? 0);
+      const tax = Number(billDoc?.tax ?? orderDoc?.tax ?? 0);
+      const cgst = Number(billDoc?.cgst ?? orderDoc?.cgst ?? tax / 2);
+      const sgst = Number(billDoc?.sgst ?? orderDoc?.sgst ?? tax / 2);
+      const total = Number(billDoc?.total ?? orderDoc?.total ?? Math.max(0, subtotal + tax - discount));
+      const paymentMethod = billDoc?.paymentMethod || orderDoc?.paymentMethod || 'CASH';
+      const billDateObj = new Date(billDoc?.createdAt || orderDoc?.createdAt || Date.now());
+      const tz = restaurant.timezone || 'Asia/Kolkata';
+      const billDateStr = billDateObj.toLocaleString('en-IN', {
+        timeZone: tz,
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+
+      const itemsLines = items
+        .map(
+          (it: any, idx: number) =>
+            `${idx + 1}. *${it.name}* — ${it.quantity} × ₹${it.unitPrice.toFixed(2)} = *₹${it.lineTotal.toFixed(2)}*`
+        )
+        .join('\n');
+
+      const receiptText =
+        `🧾 *${(restaurant.name || 'RESTAURANT').toUpperCase()}*\n` +
+        (restaurant.address ? `📍 ${restaurant.address}\n` : '') +
+        (restaurant.phone ? `📞 ${restaurant.phone}\n` : '') +
+        (restaurant.gstNumber ? `GSTIN: ${restaurant.gstNumber}\n` : '') +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `*Bill No:* ${billNumber}\n` +
+        `*Order No:* ${orderNumber}\n` +
+        (tableName ? `*Table No:* ${tableName}\n` : '') +
+        `*Date:* ${billDateStr}\n` +
+        `*Payment Mode:* ${paymentMethod}\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `*ITEMS:*\n${itemsLines}\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `Subtotal: ₹${subtotal.toFixed(2)}\n` +
+        (discount > 0 ? `Discount: -₹${discount.toFixed(2)}\n` : '') +
+        `CGST: ₹${cgst.toFixed(2)}\n` +
+        `SGST: ₹${sgst.toFixed(2)}\n` +
+        `*GRAND TOTAL: ₹${total.toFixed(2)}*\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `Thanks for visiting *${restaurant.name}*! See you again! 🙏`;
+
+      tempPdfPath = path.join(os.tmpdir(), `bill-${billNumber.replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}.pdf`);
+      let pdfReady = false;
+      try {
+        const { PdfService } = await import('../notifications/pdf.service');
+        await PdfService.generateCustomerBillPdf(
+          {
+            restaurantName: restaurant.name,
+            restaurantAddress: restaurant.address,
+            restaurantPhone: restaurant.phone,
+            gstNumber: restaurant.gstNumber,
+            billNumber,
+            orderNumber,
+            billDate: billDateStr,
+            tableName,
+            paymentMethod,
+            items,
+            subtotal,
+            discount,
+            cgst,
+            sgst,
+            tax,
+            total,
+          },
+          tempPdfPath
+        );
+        pdfReady = true;
+      } catch (pdfErr) {
+        console.warn('[WhatsApp Customer Bill] PDF generation failed, sending text receipt:', pdfErr);
+      }
+
+      const { WhatsAppService } = await import('../notifications/whatsapp.service');
+      await WhatsAppService.sendMessage(
+        restaurant._id.toString(),
+        String(phone).trim(),
+        receiptText,
+        pdfReady ? tempPdfPath : undefined
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: `Bill ${billNumber} sent to WhatsApp (${String(phone).trim()}) successfully!`,
+      });
+    } catch (error: any) {
+      const msg = error?.message || 'Failed to send bill on WhatsApp';
+      if (
+        /not linked|not connected|phone number/i.test(msg)
+      ) {
+        return res.status(400).json({ success: false, message: msg });
+      }
+      next(error);
+    } finally {
+      if (tempPdfPath && fs.existsSync(tempPdfPath)) {
+        try {
+          fs.unlinkSync(tempPdfPath);
+        } catch {}
+      }
     }
   }
 

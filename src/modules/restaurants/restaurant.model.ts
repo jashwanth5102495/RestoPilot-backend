@@ -65,7 +65,7 @@ export interface IRestaurant extends Document {
     shift2SendTime?: string;
     whatsappEnabled?: boolean;
     whatsappPhoneNumber?: string;
-    notificationChannel?: 'WHATSAPP' | 'TELEGRAM' | 'BOTH';
+    notificationChannel?: 'WHATSAPP' | 'TELEGRAM' | 'BOTH' | 'APP' | 'ALL';
   };
   tableCount: number;
   dynamicPricing?: {
@@ -132,7 +132,7 @@ const RestaurantSchema = new Schema<IRestaurant>(
       shift2SendTime: { type: String, default: '10:00' },
       whatsappEnabled: { type: Boolean, default: true },
       whatsappPhoneNumber: { type: String },
-      notificationChannel: { type: String, enum: ['WHATSAPP', 'TELEGRAM', 'BOTH'], default: 'WHATSAPP' },
+      notificationChannel: { type: String, enum: ['WHATSAPP', 'TELEGRAM', 'BOTH', 'APP', 'ALL'], default: 'WHATSAPP' },
     },
     tableCount: { type: Number, default: 0, min: 0 },
     dynamicPricing: {

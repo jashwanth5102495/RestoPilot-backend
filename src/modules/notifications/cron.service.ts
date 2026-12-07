@@ -4,9 +4,41 @@ import { Order, PaymentStatus, OrderStatus } from '../orders/order.model';
 import { Ingredient } from '../ingredients/ingredient.model';
 import { TelegramService } from './telegram.service';
 import { PdfService, ReportData, DrinkReportItem } from './pdf.service';
+import { ShiftReportLog } from './shift-report-log.model';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
+
+/**
+ * Resolves a numeric UTC offset string (e.g. "+05:30") for any IANA timezone.
+ */
+export function getTimezoneOffsetString(timeZone: string = 'Asia/Kolkata', refDate: Date = new Date()): string {
+  if (timeZone === 'Asia/Kolkata' || timeZone === 'Asia/Calcutta') {
+    return '+05:30';
+  }
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      timeZoneName: 'longOffset',
+    }).formatToParts(refDate);
+    const tzPart = parts.find((p) => p.type === 'timeZoneName')?.value || '';
+    const match = tzPart.match(/GMT([+-]\d{2}:\d{2})/);
+    if (match) return match[1];
+    if (tzPart === 'GMT' || tzPart === 'UTC') return '+00:00';
+  } catch {
+    // Fallback below
+  }
+  return '+00:00';
+}
+
+function parseHHmmToMinutes(hhmm: string): number | null {
+  const match = (hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
 
 /**
  * Calculates start and end Date objects in the restaurant's timezone for a shift.
@@ -21,7 +53,7 @@ export function calculateShiftRange(
   const [sH, sM] = (startHHmm || '10:00').split(':').map((v) => v.padStart(2, '0'));
   const [eH, eM] = (endHHmm || '23:30').split(':').map((v) => v.padStart(2, '0'));
 
-  const offset = timeZone === 'Asia/Kolkata' ? '+05:30' : '+00:00';
+  const offset = getTimezoneOffsetString(timeZone);
 
   let startDateStr = dateStr;
   if (isOvernight) {
@@ -42,7 +74,7 @@ export function calculateShiftRange(
  * Helper to aggregate sales, orders, discounts, taxes, top dishes, and drinks financials (selling price, cost price, profit)
  * for any given time range.
  */
-async function fetchPeriodData(restaurantId: any, startTime: Date, endTime: Date, drinks: any[]) {
+export async function fetchPeriodData(restaurantId: any, startTime: Date, endTime: Date, drinks: any[]) {
   // 1. Sales by payment method
   const salesAggregate = await Order.aggregate([
     {
@@ -258,23 +290,34 @@ export async function sendRestaurantShiftReport(params: {
   startTime: Date;
   endTime: Date;
   isTest?: boolean;
-  forceChannel?: 'WHATSAPP' | 'TELEGRAM';
+  forceChannel?: 'WHATSAPP' | 'TELEGRAM' | 'APP';
   overrideWhatsAppPhone?: string;
   isShift2?: boolean;
-}): Promise<{ success: boolean; message: string }> {
+  shiftKey?: 'SHIFT_1' | 'SHIFT_2';
+  cycleDate?: string;
+}): Promise<{ success: boolean; message: string; deliveredChannels?: string[]; missingChannels?: string[]; lastError?: string }> {
   const { restaurant, shiftLabel, startTime, endTime, isTest = false } = params;
 
   const settings = restaurant.notificationSettings || {};
   const channel = params.forceChannel || settings.notificationChannel || 'WHATSAPP';
-  const shouldSendWhatsApp = (channel === 'WHATSAPP' || channel === 'BOTH') && Boolean(params.overrideWhatsAppPhone || settings.whatsappPhoneNumber);
-  const shouldSendTelegram = (channel === 'TELEGRAM' || channel === 'BOTH') && Boolean(settings.telegramChatId);
+  const shouldSendWhatsApp =
+    (channel === 'WHATSAPP' || channel === 'BOTH' || channel === 'ALL') &&
+    settings.whatsappEnabled !== false &&
+    Boolean(params.overrideWhatsAppPhone || settings.whatsappPhoneNumber);
+  const shouldSendTelegram =
+    (channel === 'TELEGRAM' || channel === 'BOTH' || channel === 'ALL') &&
+    Boolean(settings.telegramChatId);
+  const shouldSendApp =
+    channel === 'APP' ||
+    channel === 'ALL' ||
+    (!params.forceChannel && !isTest);
 
-  if (!shouldSendWhatsApp && !shouldSendTelegram) {
-    throw new Error('Neither WhatsApp phone number nor Telegram Chat ID is configured for this restaurant.');
+  if (!shouldSendWhatsApp && !shouldSendTelegram && !shouldSendApp) {
+    throw new Error('No delivery channel (Owner App, WhatsApp, or Telegram) is configured for this restaurant.');
   }
 
   const tz = restaurant.timezone || 'Asia/Kolkata';
-  const offset = tz === 'Asia/Kolkata' ? '+05:30' : '+00:00';
+  const offset = getTimezoneOffsetString(tz);
 
   // 1. Load Drinks Catalog from Drinks Tab
   const { DrinkItem } = await import('../drinks/drink.model');
@@ -294,10 +337,17 @@ export async function sendRestaurantShiftReport(params: {
   let fullDayStartTime: Date | null = null;
 
   if (isShift2) {
-    // Shift 1 of this cycle started at shift1StartTime (e.g. 10:00) on startTime's calendar date
+    // Shift 1 of this cycle started at shift1StartTime (e.g. 10:00)
     const shift1StartHHmm = settings.shift1StartTime || '10:00';
     const [sH, sM] = shift1StartHHmm.split(':').map((v: string) => v.padStart(2, '0'));
-    const cycleStartDateStr = startTime.toLocaleDateString('en-CA', { timeZone: tz });
+    const shift1Mins = parseHHmmToMinutes(shift1StartHHmm) ?? 600;
+    const shift2StartMins = parseHHmmToMinutes(settings.shift2StartTime || '23:31') ?? 1411;
+
+    const refDate = new Date(startTime.getTime());
+    if (shift2StartMins < shift1Mins) {
+      refDate.setDate(refDate.getDate() - 1);
+    }
+    const cycleStartDateStr = refDate.toLocaleDateString('en-CA', { timeZone: tz });
     fullDayStartTime = new Date(`${cycleStartDateStr}T${sH}:${sM}:00${offset}`);
 
     fullDayData = await fetchPeriodData(restaurant._id, fullDayStartTime, endTime, drinks);
@@ -600,6 +650,8 @@ export async function sendRestaurantShiftReport(params: {
     `*📋 ITEMIZED DRINKS STOCK:*${drinksStockDetails}`;
 
   const deliveredChannels: string[] = [];
+  const missingChannels: string[] = [];
+  let lastError = '';
 
   // A. Deliver to WhatsApp
   if (shouldSendWhatsApp) {
@@ -614,7 +666,9 @@ export async function sendRestaurantShiftReport(params: {
       }
       deliveredChannels.push('WhatsApp');
     } catch (waErr: any) {
-      console.error(`[WhatsApp Deliver Error] Restaurant ${restaurant._id}:`, waErr?.message || waErr);
+      lastError = waErr?.message || String(waErr);
+      missingChannels.push('WHATSAPP');
+      console.error(`[WhatsApp Deliver Error] Restaurant ${restaurant._id}:`, lastError);
       if (params.forceChannel === 'WHATSAPP') throw waErr;
     }
   }
@@ -631,8 +685,48 @@ export async function sendRestaurantShiftReport(params: {
       }
       deliveredChannels.push('Telegram');
     } catch (tgErr: any) {
-      console.error(`[Telegram Deliver Error] Restaurant ${restaurant._id}:`, tgErr?.message || tgErr);
+      lastError = tgErr?.message || String(tgErr);
+      missingChannels.push('TELEGRAM');
+      console.error(`[Telegram Deliver Error] Restaurant ${restaurant._id}:`, lastError);
       if (params.forceChannel === 'TELEGRAM') throw tgErr;
+    }
+  }
+
+  // C. Deliver to Owner Mobile App (stores exact same message + sends push notification)
+  if (shouldSendApp) {
+    try {
+      const { AppPushService } = await import('./app-push.service');
+      const resolvedShiftKey: 'SHIFT_1' | 'SHIFT_2' = params.shiftKey || (isShift2 ? 'SHIFT_2' : 'SHIFT_1');
+      const resolvedCycleDate =
+        params.cycleDate || endTime.toLocaleDateString('en-CA', { timeZone: tz });
+      const shortSummary =
+        `Sales: ₹${shiftData.sales.totalSales.toFixed(2)} | Orders: ${shiftData.sales.totalOrders}` +
+        (shiftData.drinks.totalSoldUnits > 0
+          ? ` | Drinks Profit: ₹${shiftData.drinks.totalDrinksProfit.toFixed(2)}`
+          : '');
+
+      await AppPushService.dispatchShiftNotification({
+        restaurant,
+        shiftKey: resolvedShiftKey,
+        cycleDate: resolvedCycleDate,
+        title: `${isTest ? '[TEST] ' : ''}${shiftLabel} Report`,
+        shortSummary,
+        message: mainMessage,
+        startTime,
+        endTime,
+        reportData: {
+          sales: reportData.sales,
+          topDishes: reportData.topDishes,
+          drinksSummary: reportData.drinksSummary,
+          fullDaySummary: reportData.fullDaySummary,
+        },
+      });
+      deliveredChannels.push('Owner App');
+    } catch (appErr: any) {
+      lastError = appErr?.message || String(appErr);
+      missingChannels.push('APP');
+      console.error(`[Owner App Deliver Error] Restaurant ${restaurant._id}:`, lastError);
+      if (params.forceChannel === 'APP') throw appErr;
     }
   }
 
@@ -644,135 +738,320 @@ export async function sendRestaurantShiftReport(params: {
   }
 
   if (deliveredChannels.length === 0) {
-    throw new Error('Failed to deliver report to configured notification channels.');
+    throw new Error(lastError || 'Failed to deliver report to configured notification channels.');
   }
 
   return {
     success: true,
     message: `${shiftLabel} report with full drinks stock sent successfully via ${deliveredChannels.join(' & ')}`,
+    deliveredChannels,
+    missingChannels,
+    lastError: lastError || undefined,
   };
 }
 
 class CronService {
-  // Key: restaurantId_shiftX_YYYY-MM-DD
+  // Key: restaurantId_SHIFT_X_YYYY-MM-DD
   private sentHistory = new Map<string, boolean>();
+  private inProgress = new Set<string>();
+  private isTickRunning = false;
+
+  private getLocalDateParts(now: Date, tz: string): {
+    currentLocalTime: string;
+    localDateStr: string;
+    previousDateStr: string;
+  } {
+    let currentLocalTime = '';
+    let localDateStr = '';
+    const effectiveTz = tz || 'Asia/Kolkata';
+
+    try {
+      const timeFormatter = new Intl.DateTimeFormat('en-GB', {
+        timeZone: effectiveTz,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+      currentLocalTime = timeFormatter.format(now);
+
+      const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: effectiveTz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      localDateStr = dateFormatter.format(now);
+    } catch {
+      currentLocalTime = now.toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+      localDateStr = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    }
+
+    const offset = getTimezoneOffsetString(effectiveTz, now);
+    const prevDate = new Date(`${localDateStr}T12:00:00${offset}`);
+    prevDate.setDate(prevDate.getDate() - 1);
+    const previousDateStr = prevDate.toLocaleDateString('en-CA', { timeZone: effectiveTz });
+
+    return { currentLocalTime, localDateStr, previousDateStr };
+  }
+
+  private async processShiftDispatch(params: {
+    restaurant: any;
+    shiftKey: 'SHIFT_1' | 'SHIFT_2';
+    shiftLabel: string;
+    shiftStartHHmm: string;
+    shiftEndHHmm: string;
+    shiftSendHHmm: string;
+    currentLocalTime: string;
+    localDateStr: string;
+    previousDateStr: string;
+    tz: string;
+  }): Promise<void> {
+    const {
+      restaurant,
+      shiftKey,
+      shiftLabel,
+      shiftStartHHmm,
+      shiftEndHHmm,
+      shiftSendHHmm,
+      currentLocalTime,
+      localDateStr,
+      previousDateStr,
+      tz,
+    } = params;
+
+    const currentMins = parseHHmmToMinutes(currentLocalTime);
+    const sendMins = parseHHmmToMinutes(shiftSendHHmm);
+    if (currentMins === null || sendMins === null) return;
+
+    // Allow a 30-minute catch-up window if exact minute was missed due to restart or reconnect delay
+    const diffMins = (currentMins - sendMins + 1440) % 1440;
+    if (diffMins < 0 || diffMins > 30) return;
+
+    const wrappedPastMidnight = currentMins < sendMins;
+    const cycleDate = wrappedPastMidnight ? previousDateStr : localDateStr;
+    const historyKey = `${restaurant._id}_${shiftKey}_${cycleDate}`;
+
+    if (this.sentHistory.get(historyKey) || this.inProgress.has(historyKey)) {
+      return;
+    }
+
+    this.inProgress.add(historyKey);
+    try {
+      const existingLog = await ShiftReportLog.findOne({
+        restaurantId: restaurant._id,
+        shiftKey,
+        cycleDate,
+      }).lean();
+
+      if (existingLog?.status === 'SENT') {
+        this.sentHistory.set(historyKey, true);
+        return;
+      }
+
+      if (existingLog?.status === 'FAILED') {
+        if ((existingLog.attempts || 0) >= 5) {
+          return;
+        }
+        if (existingLog.lastAttemptAt) {
+          const elapsedMs = Date.now() - new Date(existingLog.lastAttemptAt).getTime();
+          if (elapsedMs < 2 * 60 * 1000) {
+            return; // 2-minute retry cooldown
+          }
+        }
+      }
+
+      const startMins = parseHHmmToMinutes(shiftStartHHmm) ?? 0;
+      const endMins = parseHHmmToMinutes(shiftEndHHmm) ?? 0;
+      const isOvernight = startMins > endMins;
+
+      // Determine the calendar date on which the shift ended
+      let shiftEndDateStr = cycleDate;
+      if (isOvernight && sendMins > endMins && sendMins >= 12 * 60) {
+        // Rare case: send time is before midnight on the start day
+        shiftEndDateStr = localDateStr;
+      }
+
+      const { startTime, endTime } = calculateShiftRange(
+        shiftEndDateStr,
+        shiftStartHHmm,
+        shiftEndHHmm,
+        isOvernight,
+        tz
+      );
+
+      // If previous partial attempt already delivered Telegram (in BOTH mode) and only WhatsApp failed, retry only WhatsApp
+      const settings = restaurant.notificationSettings || {};
+      const configuredChannel = settings.notificationChannel || 'WHATSAPP';
+      let forceChannel: 'WHATSAPP' | 'TELEGRAM' | undefined;
+      if (
+        configuredChannel === 'BOTH' &&
+        existingLog?.deliveredChannels?.includes('Telegram') &&
+        !existingLog?.deliveredChannels?.includes('WhatsApp')
+      ) {
+        forceChannel = 'WHATSAPP';
+      }
+
+      const result = await sendRestaurantShiftReport({
+        restaurant,
+        shiftLabel,
+        startTime,
+        endTime,
+        isTest: false,
+        isShift2: shiftKey === 'SHIFT_2',
+        shiftKey,
+        cycleDate,
+        forceChannel,
+      });
+
+      const allDelivered = Array.from(
+        new Set([...(existingLog?.deliveredChannels || []), ...(result.deliveredChannels || [])])
+      );
+
+      // If BOTH configured and WhatsApp failed while Telegram succeeded, mark FAILED so WhatsApp retries once
+      if (result.missingChannels && result.missingChannels.includes('WHATSAPP')) {
+        await ShiftReportLog.updateOne(
+          { restaurantId: restaurant._id, shiftKey, cycleDate },
+          {
+            $set: {
+              channel: configuredChannel,
+              status: 'FAILED',
+              deliveredChannels: allDelivered,
+              errorMessage: result.lastError || 'WhatsApp delivery failed',
+              lastAttemptAt: new Date(),
+            },
+            $inc: { attempts: 1 },
+          },
+          { upsert: true }
+        );
+        console.error(
+          `[Shift Cron] Partial delivery for ${restaurant.name} (${restaurant._id}) ${shiftKey}; WhatsApp pending retry: ${result.lastError}`
+        );
+        return;
+      }
+
+      await ShiftReportLog.updateOne(
+        { restaurantId: restaurant._id, shiftKey, cycleDate },
+        {
+          $set: {
+            channel: configuredChannel,
+            status: 'SENT',
+            deliveredChannels: allDelivered,
+            errorMessage: undefined,
+            sentAt: new Date(),
+            lastAttemptAt: new Date(),
+          },
+          $inc: { attempts: 1 },
+        },
+        { upsert: true }
+      );
+
+      this.sentHistory.set(historyKey, true);
+      console.log(
+        `[Shift Cron] Successfully sent ${shiftKey} report for ${restaurant.name} (${restaurant._id}) via ${allDelivered.join(' & ')}`
+      );
+    } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      try {
+        await ShiftReportLog.updateOne(
+          { restaurantId: restaurant._id, shiftKey, cycleDate },
+          {
+            $set: {
+              channel: restaurant.notificationSettings?.notificationChannel || 'WHATSAPP',
+              status: 'FAILED',
+              errorMessage: errMsg,
+              lastAttemptAt: new Date(),
+            },
+            $inc: { attempts: 1 },
+          },
+          { upsert: true }
+        );
+      } catch {}
+      console.error(`[Shift Cron] Failed ${shiftKey} report for ${restaurant._id}:`, errMsg);
+    } finally {
+      this.inProgress.delete(historyKey);
+    }
+  }
 
   public start() {
     // Run every minute
     cron.schedule('* * * * *', async () => {
+      if (this.isTickRunning) return;
+      this.isTickRunning = true;
+
       try {
         const now = new Date();
 
-        // Find all restaurants with enabled telegram notifications
+        // Find all restaurants with automated notifications enabled
         const restaurants = await Restaurant.find({
           'notificationSettings.enabled': true,
         });
 
         for (const restaurant of restaurants) {
           const settings = restaurant.notificationSettings;
-          if (!settings?.telegramChatId && !settings?.whatsappPhoneNumber) continue;
+          if (!settings) continue;
 
           const tz = restaurant.timezone || 'Asia/Kolkata';
-
-          // Current time & date in restaurant's local timezone
-          let currentLocalTime = '';
-          let localDateStr = '';
-          try {
-            const timeFormatter = new Intl.DateTimeFormat('en-GB', {
-              timeZone: tz,
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: false,
-            });
-            currentLocalTime = timeFormatter.format(now);
-
-            const dateFormatter = new Intl.DateTimeFormat('en-CA', {
-              timeZone: tz,
-              year: 'numeric',
-              month: '2-digit',
-              day: '2-digit',
-            });
-            localDateStr = dateFormatter.format(now);
-          } catch {
-            currentLocalTime = now.toLocaleTimeString('en-GB', {
-              timeZone: 'Asia/Kolkata',
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: false,
-            });
-            localDateStr = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-          }
+          const { currentLocalTime, localDateStr, previousDateStr } = this.getLocalDateParts(now, tz);
 
           // -------------------------------------------------------------
-          // SHIFT 1: 10:00 AM to 11:30 PM (Send at 23:30 or configured send time)
+          // SHIFT 1: Day Shift (default 10:00 AM to 11:30 PM)
           // -------------------------------------------------------------
           const shift1Enabled = settings.shift1Enabled !== false;
-          const shift1SendTime = settings.shift1SendTime || settings.scheduledTime || '23:30';
-          const shift1Key = `${restaurant._id}_shift1_${localDateStr}`;
+          if (shift1Enabled) {
+            const s1Start = settings.shift1StartTime || '10:00';
+            const s1End = settings.shift1EndTime || '23:30';
+            const s1Send = settings.shift1SendTime || settings.scheduledTime || '23:30';
 
-          if (shift1Enabled && currentLocalTime === shift1SendTime && !this.sentHistory.get(shift1Key)) {
-            try {
-              const { startTime, endTime } = calculateShiftRange(
-                localDateStr,
-                settings.shift1StartTime || '10:00',
-                settings.shift1EndTime || '23:30',
-                false,
-                tz
-              );
-
-              await sendRestaurantShiftReport({
-                restaurant,
-                shiftLabel: 'Shift 1 (10:00 AM - 11:30 PM)',
-                startTime,
-                endTime,
-                isTest: false,
-              });
-
-              this.sentHistory.set(shift1Key, true);
-              console.log(`[Telegram Cron] Successfully sent Shift 1 report for ${restaurant.name} (${restaurant._id})`);
-            } catch (err: any) {
-              console.error(`[Telegram Cron] Failed Shift 1 report for ${restaurant._id}:`, err?.message || err);
-            }
+            await this.processShiftDispatch({
+              restaurant,
+              shiftKey: 'SHIFT_1',
+              shiftLabel: `Shift 1 (${s1Start} - ${s1End})`,
+              shiftStartHHmm: s1Start,
+              shiftEndHHmm: s1End,
+              shiftSendHHmm: s1Send,
+              currentLocalTime,
+              localDateStr,
+              previousDateStr,
+              tz,
+            });
           }
 
           // -------------------------------------------------------------
-          // SHIFT 2: 11:31 PM to 09:59 AM (Send at 10:00 AM or configured send time)
+          // SHIFT 2: Overnight Shift (default 11:31 PM to 09:59 AM)
           // -------------------------------------------------------------
           const shift2Enabled = settings.shift2Enabled !== false;
-          const shift2SendTime = settings.shift2SendTime || '10:00';
-          const shift2Key = `${restaurant._id}_shift2_${localDateStr}`;
+          if (shift2Enabled) {
+            const s2Start = settings.shift2StartTime || '23:31';
+            const s2End = settings.shift2EndTime || '09:59';
+            const s2Send = settings.shift2SendTime || '10:00';
 
-          if (shift2Enabled && currentLocalTime === shift2SendTime && !this.sentHistory.get(shift2Key)) {
-            try {
-              const { startTime, endTime } = calculateShiftRange(
-                localDateStr,
-                settings.shift2StartTime || '23:31',
-                settings.shift2EndTime || '09:59',
-                true,
-                tz
-              );
-
-              await sendRestaurantShiftReport({
-                restaurant,
-                shiftLabel: 'Shift 2 (11:31 PM - 09:59 AM)',
-                startTime,
-                endTime,
-                isTest: false,
-              });
-
-              this.sentHistory.set(shift2Key, true);
-              console.log(`[Telegram Cron] Successfully sent Shift 2 report for ${restaurant.name} (${restaurant._id})`);
-            } catch (err: any) {
-              console.error(`[Telegram Cron] Failed Shift 2 report for ${restaurant._id}:`, err?.message || err);
-            }
+            await this.processShiftDispatch({
+              restaurant,
+              shiftKey: 'SHIFT_2',
+              shiftLabel: `Shift 2 (${s2Start} - ${s2End})`,
+              shiftStartHHmm: s2Start,
+              shiftEndHHmm: s2End,
+              shiftSendHHmm: s2Send,
+              currentLocalTime,
+              localDateStr,
+              previousDateStr,
+              tz,
+            });
           }
         }
       } catch (error) {
         console.error('Error in cron job:', error);
+      } finally {
+        this.isTickRunning = false;
       }
     });
 
-    console.log('Cron jobs scheduled: Shift 1 (10:00 AM - 11:30 PM) & Shift 2 (11:31 PM - 09:59 AM) with full Drinks Stock.');
+    console.log('Cron jobs scheduled: Shift 1 & Shift 2 with persistent delivery tracking and retry.');
   }
 }
 

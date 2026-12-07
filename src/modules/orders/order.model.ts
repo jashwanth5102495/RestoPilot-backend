@@ -78,6 +78,16 @@ export interface IOrder extends Document {
   startedBy?: Types.ObjectId; // The user who opened the order initially
   createdBy?: Types.ObjectId;
   idempotencyKey?: string;
+  removedItems?: {
+    dishId: Types.ObjectId;
+    dishName: string;
+    quantity: number;
+    unitPrice: number;
+    taxRate: number;
+    lineTotal: number;
+    removedAt: Date;
+    reason?: string;
+  }[];
   orderActivity: {
     action: string;
     userId: Types.ObjectId;
@@ -144,6 +154,21 @@ const OrderSchema = new Schema<IOrder>(
     startedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
     idempotencyKey: { type: String, index: true, sparse: true },
+    removedItems: {
+      type: [
+        {
+          dishId: { type: Schema.Types.ObjectId, ref: 'Dish' },
+          dishName: { type: String, required: true },
+          quantity: { type: Number, required: true },
+          unitPrice: { type: Number, required: true },
+          taxRate: { type: Number, default: 5 },
+          lineTotal: { type: Number, required: true },
+          removedAt: { type: Date, default: Date.now },
+          reason: { type: String },
+        },
+      ],
+      default: [],
+    },
     orderActivity: [OrderActivitySchema],
   },
   { timestamps: true }

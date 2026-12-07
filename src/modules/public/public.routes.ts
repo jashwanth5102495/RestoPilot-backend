@@ -34,6 +34,7 @@ router.get('/billing/:slug/menu', PublicController.getBillingMenu);
 router.post('/billing/:slug/sale', PublicController.processBillingSale);
 router.get('/billing/:slug/tables', PublicController.getBillingTables);
 router.get('/billing/:slug/tables/:tableId/order', PublicController.getBillingTableOrder);
+router.patch('/billing/:slug/tables/:tableId/items', PublicController.updateBillingTableOrderItems);
 router.post('/billing/:slug/tables/:tableId/generate-bill', PublicController.generateBillingBill);
 router.post('/billing/:slug/tables/:tableId/settle', PublicController.settleBillingTableOrder);
 router.get('/billing/:slug/online-orders', PublicController.getBillingOnlineOrders);
@@ -41,7 +42,9 @@ router.post('/billing/:slug/online-orders/:orderId/settle', PublicController.set
 router.patch('/billing/:slug/online-orders/:orderId/status', PublicController.updateBillingOnlineOrderStatus);
 router.patch('/billing/:slug/dishes/:dishId/availability', PublicController.toggleDishAvailability);
 router.get('/billing/:slug/qr-table-orders', PublicController.getBillingQrTableOrders);
+router.patch('/billing/:slug/qr-table-orders/:orderId/items', PublicController.updateBillingQrOrderItems);
 router.post('/billing/:slug/qr-table-orders/:orderId/settle', PublicController.settleBillingQrTableOrder);
+router.post('/billing/:slug/send-bill-whatsapp', PublicController.sendBillToCustomerWhatsApp);
 
 // History routes for billing portal
 router.get('/billing/:slug/history', PublicController.getBillingHistory);

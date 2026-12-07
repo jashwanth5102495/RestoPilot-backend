@@ -381,4 +381,137 @@ export class PdfService {
       }
     });
   }
+
+  static generateCustomerBillPdf(
+    data: {
+      restaurantName: string;
+      restaurantAddress?: string;
+      restaurantPhone?: string;
+      gstNumber?: string;
+      billNumber: string;
+      orderNumber: string;
+      billDate: string;
+      tableName?: string;
+      paymentMethod?: string;
+      items: Array<{ name: string; unitPrice: number; quantity: number; lineTotal: number }>;
+      subtotal: number;
+      discount: number;
+      cgst: number;
+      sgst: number;
+      tax: number;
+      total: number;
+    },
+    outputPath: string
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      try {
+        const doc = new PDFDocument({ size: 'A5', margin: 32 });
+        const stream = fs.createWriteStream(outputPath);
+
+        doc.pipe(stream);
+
+        // Header
+        doc.fontSize(17).font('Helvetica-Bold').text((data.restaurantName || 'Restaurant').toUpperCase(), { align: 'center' });
+        if (data.restaurantAddress) {
+          doc.moveDown(0.2);
+          doc.fontSize(9).font('Helvetica').fillColor('#333333').text(data.restaurantAddress, { align: 'center' });
+        }
+        if (data.restaurantPhone) {
+          doc.fontSize(9).font('Helvetica').fillColor('#333333').text(`Contact: ${data.restaurantPhone}`, { align: 'center' });
+        }
+        if (data.gstNumber) {
+          doc.fontSize(9).font('Helvetica').fillColor('#333333').text(`GSTIN: ${data.gstNumber}`, { align: 'center' });
+        }
+
+        doc.moveDown(0.6);
+        doc.fillColor('black').moveTo(32, doc.y).lineTo(388, doc.y).stroke();
+        doc.moveDown(0.5);
+
+        doc.fontSize(12).font('Helvetica-Bold').text(data.tableName ? 'DINE IN BILL' : 'TAX INVOICE / BILL', { align: 'center' });
+        doc.moveDown(0.5);
+
+        // Meta
+        doc.fontSize(9.5).font('Helvetica');
+        const metaLeftX = 32;
+        const metaRightX = 220;
+        let y = doc.y;
+        doc.text(`Bill No: ${data.billNumber}`, metaLeftX, y);
+        doc.text(`Order No: ${data.orderNumber}`, metaRightX, y);
+        doc.moveDown(0.35);
+
+        y = doc.y;
+        doc.text(`Date: ${data.billDate}`, metaLeftX, y);
+        doc.text(`Payment: ${data.paymentMethod || 'CASH'}`, metaRightX, y);
+        doc.moveDown(0.35);
+
+        if (data.tableName) {
+          doc.font('Helvetica-Bold').text(`Table No.: ${data.tableName}`, metaLeftX);
+          doc.font('Helvetica');
+          doc.moveDown(0.35);
+        }
+
+        doc.moveTo(32, doc.y).lineTo(388, doc.y).stroke();
+        doc.moveDown(0.4);
+
+        // Table Header
+        y = doc.y;
+        doc.fontSize(9.5).font('Helvetica-Bold');
+        doc.text('Item', 32, y, { width: 175 });
+        doc.text('Rate', 210, y, { width: 50, align: 'right' });
+        doc.text('Qty', 265, y, { width: 35, align: 'right' });
+        doc.text('Amount', 310, y, { width: 78, align: 'right' });
+        doc.moveDown(0.3);
+        doc.moveTo(32, doc.y).lineTo(388, doc.y).stroke();
+        doc.moveDown(0.35);
+
+        // Items
+        doc.font('Helvetica').fontSize(9.5);
+        for (const it of data.items) {
+          if (doc.y > 515) {
+            doc.addPage();
+          }
+          y = doc.y;
+          doc.text(it.name, 32, y, { width: 175 });
+          const afterNameY = doc.y;
+          doc.text(Number(it.unitPrice || 0).toFixed(2), 210, y, { width: 50, align: 'right' });
+          doc.text(String(it.quantity || 1), 265, y, { width: 35, align: 'right' });
+          doc.text(Number(it.lineTotal || 0).toFixed(2), 310, y, { width: 78, align: 'right' });
+          doc.y = Math.max(afterNameY, doc.y);
+          doc.moveDown(0.25);
+        }
+
+        doc.moveTo(32, doc.y).lineTo(388, doc.y).stroke();
+        doc.moveDown(0.5);
+
+        // Totals
+        const drawTotalRow = (label: string, val: string, bold = false) => {
+          const rowY = doc.y;
+          doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(bold ? 11.5 : 9.5);
+          doc.text(label, 180, rowY, { width: 120, align: 'left' });
+          doc.text(val, 300, rowY, { width: 88, align: 'right' });
+          doc.moveDown(0.3);
+        };
+
+        drawTotalRow('Subtotal:', `Rs. ${Number(data.subtotal || 0).toFixed(2)}`);
+        if (data.discount > 0) {
+          drawTotalRow('Discount:', `-Rs. ${Number(data.discount).toFixed(2)}`);
+        }
+        drawTotalRow('CGST:', `Rs. ${Number(data.cgst || 0).toFixed(2)}`);
+        drawTotalRow('SGST:', `Rs. ${Number(data.sgst || 0).toFixed(2)}`);
+        doc.moveTo(180, doc.y).lineTo(388, doc.y).stroke();
+        doc.moveDown(0.3);
+        drawTotalRow('GRAND TOTAL:', `Rs. ${Number(data.total || 0).toFixed(2)}`, true);
+
+        doc.moveDown(1);
+        doc.fontSize(9.5).font('Helvetica-Bold').text('Thanks for Visiting! See You Again!', 32, doc.y, { align: 'center' });
+
+        doc.end();
+
+        stream.on('finish', () => resolve(outputPath));
+        stream.on('error', (err) => reject(err));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
 }

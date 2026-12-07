@@ -115,11 +115,15 @@ app.use('/api/v1/suppliers', supplierRoutes);
 import tableRoutes from './modules/tables/table.routes';
 import staffRoutes from './modules/users/staff.routes';
 import backupRoutes from './modules/backup/backup.routes';
+import notificationRoutes from './modules/notifications/notification.routes';
+import otaRoutes from './modules/notifications/ota.routes';
 
 // ...
 app.use('/api/v1/purchases', purchaseRoutes);
 app.use('/api/v1/tables', tableRoutes);
 app.use('/api/v1/staff', staffRoutes);
+app.use('/api/v1/notifications', notificationRoutes);
+app.use('/api/v1/ota', otaRoutes);
 app.use('/api/v1', backupRoutes);
 
 app.use('/api/v1', (req: Request, res: Response) => {

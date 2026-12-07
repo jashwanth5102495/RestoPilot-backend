@@ -87,10 +87,14 @@ export class RestaurantController {
       targetRes.gstNumber = gstNumber || targetRes.gstNumber;
 
       if (notificationSettings) {
+        const existingSettings = (targetRes.notificationSettings as any)?.toObject
+          ? (targetRes.notificationSettings as any).toObject()
+          : { ...(targetRes.notificationSettings || {}) };
         targetRes.notificationSettings = {
-          ...targetRes.notificationSettings,
+          ...existingSettings,
           ...notificationSettings
         };
+        targetRes.markModified('notificationSettings');
       }
 
       if (dynamicPricing) {
@@ -251,27 +255,31 @@ export class RestaurantController {
       let shiftLabel: string;
 
       if (requestedShift === 'SHIFT_2') {
+        const s2Start = currentRes.notificationSettings?.shift2StartTime || '23:31';
+        const s2End = currentRes.notificationSettings?.shift2EndTime || '09:59';
         const range = calculateShiftRange(
           localDateStr,
-          currentRes.notificationSettings?.shift2StartTime || '23:31',
-          currentRes.notificationSettings?.shift2EndTime || '09:59',
-          true,
+          s2Start,
+          s2End,
+          s2Start > s2End,
           tz
         );
         startTime = range.startTime;
         endTime = range.endTime;
-        shiftLabel = 'Shift 2 (11:31 PM - 09:59 AM)';
+        shiftLabel = `Shift 2 (${s2Start} - ${s2End})`;
       } else {
+        const s1Start = currentRes.notificationSettings?.shift1StartTime || '10:00';
+        const s1End = currentRes.notificationSettings?.shift1EndTime || '23:30';
         const range = calculateShiftRange(
           localDateStr,
-          currentRes.notificationSettings?.shift1StartTime || '10:00',
-          currentRes.notificationSettings?.shift1EndTime || '23:30',
-          false,
+          s1Start,
+          s1End,
+          s1Start > s1End,
           tz
         );
         startTime = range.startTime;
         endTime = range.endTime;
-        shiftLabel = 'Shift 1 (10:00 AM - 11:30 PM)';
+        shiftLabel = `Shift 1 (${s1Start} - ${s1End})`;
       }
 
       await sendRestaurantShiftReport({
