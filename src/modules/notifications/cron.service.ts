@@ -80,6 +80,7 @@ export async function fetchPeriodData(restaurantId: any, startTime: Date, endTim
     {
       $match: {
         restaurantId,
+        isDeleted: { $ne: true },
         createdAt: { $gte: startTime, $lte: endTime },
         paymentStatus: PaymentStatus.PAID,
         orderStatus: { $ne: OrderStatus.CANCELLED },
@@ -122,6 +123,7 @@ export async function fetchPeriodData(restaurantId: any, startTime: Date, endTim
 
   const rawOrders = await Order.find({
     restaurantId,
+    isDeleted: { $ne: true },
     createdAt: { $gte: startTime, $lte: endTime },
     paymentStatus: PaymentStatus.PAID,
     orderStatus: { $ne: OrderStatus.CANCELLED },

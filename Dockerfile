@@ -24,6 +24,7 @@ RUN npm ci --omit=dev
 
 # Copy compiled code from the builder stage
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/ota_releases ./ota_releases
 
 # Run as non-root user for security
 USER node

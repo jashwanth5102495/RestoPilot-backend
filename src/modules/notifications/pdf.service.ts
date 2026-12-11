@@ -1,6 +1,8 @@
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
+import type { VisualCustomReportData } from './custom-report.service';
+import { generateVisualCustomReportPdf } from './visual-report-pdf.service';
 
 export interface DrinkReportItem {
   name: string;
@@ -513,5 +515,9 @@ export class PdfService {
         reject(err);
       }
     });
+  }
+
+  static generateVisualCustomReport(data: VisualCustomReportData, outputPath: string): Promise<string> {
+    return generateVisualCustomReportPdf(data, outputPath);
   }
 }

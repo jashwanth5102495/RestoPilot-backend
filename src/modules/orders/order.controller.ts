@@ -1,12 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
 import { Order, OrderStatus, PaymentStatus, PaymentMethod } from './order.model';
 import { OrderService } from './order.service';
+import { Table, TableStatus } from '../tables/table.model';
+import { emitToTenant } from '../../shared/utils/socket';
 
 export class OrderController {
   static async getOrders(req: Request, res: Response, next: NextFunction) {
     try {
       const { source, limit, status, since, view } = req.query;
-      const query: any = { restaurantId: req.tenantId };
+      const query: any = { restaurantId: req.tenantId, isDeleted: { $ne: true } };
       
       if (source) query.orderSource = source;
       if (status) query.orderStatus = status;
@@ -120,6 +123,75 @@ export class OrderController {
       await completedOrder.save();
 
       res.json({ success: true, data: completedOrder });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Soft-deletes an order (marks isDeleted = true without removing any database document).
+   */
+  static async deleteOrder(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { orderId } = req.params;
+      const restaurantId = req.tenantId as string;
+      const userId = (req as any).user?.userId;
+
+      const order = await Order.findOne({
+        _id: orderId,
+        restaurantId,
+        isDeleted: { $ne: true },
+      });
+
+      if (!order) {
+        return res.status(404).json({ success: false, message: 'Order not found' });
+      }
+
+      order.isDeleted = true;
+      order.deletedAt = new Date();
+      if (userId && mongoose.Types.ObjectId.isValid(String(userId))) {
+        order.deletedBy = new mongoose.Types.ObjectId(String(userId));
+      }
+
+      order.orderActivity.push({
+        action: 'ORDER_DELETED',
+        userId: userId && mongoose.Types.ObjectId.isValid(String(userId))
+          ? new mongoose.Types.ObjectId(String(userId))
+          : (order.createdBy || order.restaurantId),
+        timestamp: new Date(),
+        details: `Order ${order.orderNumber} soft-deleted from Admin Orders`,
+      } as any);
+
+      await order.save();
+
+      if (order.tableId) {
+        try {
+          const remainingActive = await Order.countDocuments({
+            restaurantId,
+            tableId: order.tableId,
+            _id: { $ne: order._id },
+            isDeleted: { $ne: true },
+            orderStatus: { $nin: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+          });
+          if (remainingActive === 0) {
+            await Table.findByIdAndUpdate(order.tableId, { status: TableStatus.FREE });
+            emitToTenant(restaurantId, 'table_status_updated', {
+              tableId: order.tableId,
+              status: TableStatus.FREE,
+            });
+          }
+        } catch {}
+      }
+
+      try {
+        emitToTenant(restaurantId, 'order_deleted', { orderId: order._id });
+      } catch {}
+
+      return res.json({
+        success: true,
+        message: `Order ${order.orderNumber} deleted successfully`,
+        data: { _id: order._id, orderNumber: order.orderNumber, isDeleted: true },
+      });
     } catch (error) {
       next(error);
     }

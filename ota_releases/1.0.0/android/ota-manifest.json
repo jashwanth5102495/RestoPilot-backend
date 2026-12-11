@@ -1,0 +1,193 @@
+{
+  "id": "f3ea1df3-d963-475b-957f-306742a88532",
+  "createdAt": "2026-12-11T16:59:46.150Z",
+  "runtimeVersion": "1.0.0",
+  "launchAssetFile": "index-51d9f61304980e650a59093611c96590.hbc",
+  "launchAssetKey": "index-51d9f61304980e650a59093611c96590",
+  "launchAssetHash": "9scMAZKMlj2Fg5rDlfmjkFdwABiVNTm4Ryx2Y9H9YPg",
+  "assets": [
+    {
+      "key": "3f78af31cca60105799838a1a7a59fbd",
+      "hash": "CKnVtRPPlH4i7egemoQ72Nd2OmNETNIUhL_edmLMZUM",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "3f78af31cca60105799838a1a7a59fbd.ttf"
+    },
+    {
+      "key": "31b5ffea3daddc69dd01a1f3d6cf63c5",
+      "hash": "FvkimFh7qytGm8E8DfxtXRcbyhC60MkFOtFrwCO_cX0",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "31b5ffea3daddc69dd01a1f3d6cf63c5.ttf"
+    },
+    {
+      "key": "140c53a7643ea949007aa9a282153849",
+      "hash": "pcrrTTlcXjLx1aMKyzgq68Zk8brf0UkxmQfyIV5OPiY",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "140c53a7643ea949007aa9a282153849.ttf"
+    },
+    {
+      "key": "ca4b48e04dc1ce10bfbddb262c8b835f",
+      "hash": "AriOrZGt5XENfKGO20Omllpx2TcywG8pDMB6bdJJ6Yc",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "ca4b48e04dc1ce10bfbddb262c8b835f.ttf"
+    },
+    {
+      "key": "b49ae8ab2dbccb02c4d11caaacf09eab",
+      "hash": "lNq58dWxPqB2nRJKLaDQJDPzuZ1t6loHwERqdxWBAMA",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "b49ae8ab2dbccb02c4d11caaacf09eab.ttf"
+    },
+    {
+      "key": "b06871f281fee6b241d60582ae9369b9",
+      "hash": "qljzPyOaD7AvXHpsRcBD16msmgkzNYBmlOzW1O3A1qg",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "b06871f281fee6b241d60582ae9369b9.ttf"
+    },
+    {
+      "key": "1f77739ca9ff2188b539c36f30ffa2be",
+      "hash": "xlG4pn0xkyBvYiw8Ow-8pKLycnEIxCErUsHiouhMmzE",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "1f77739ca9ff2188b539c36f30ffa2be.ttf"
+    },
+    {
+      "key": "605ed7926cf39a2ad5ec2d1f9d391d3d",
+      "hash": "PQavHzHNg6znomWgFLj7Xe4Vdw7KyPelVVUZDmJ-A8I",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "605ed7926cf39a2ad5ec2d1f9d391d3d.ttf"
+    },
+    {
+      "key": "3b89dd103490708d19a95adcae52210e",
+      "hash": "BvTQCSPqJGl99d8LkphBdZkdi9JXdqAtUxu0AeOT7EI",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "3b89dd103490708d19a95adcae52210e.ttf"
+    },
+    {
+      "key": "370dd5af19f8364907b6e2c41f45dbbf",
+      "hash": "ZPn7YjaB8RImHpovl4JngkOfOSXeqPRKV9Hk25W6bP0",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "370dd5af19f8364907b6e2c41f45dbbf.ttf"
+    },
+    {
+      "key": "adec7d6f310bc577f05e8fe06a5daccf",
+      "hash": "MfCZwT9uS6BfG0cb8XDLVJMklHQiKRc3LePKXPKeaho",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "adec7d6f310bc577f05e8fe06a5daccf.ttf"
+    },
+    {
+      "key": "56c8d80832e37783f12c05db7c8849e2",
+      "hash": "vIRLWwLT862rtRTeTgwCCCUtMSNBO9A_Yof6RGrO6Fk",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "56c8d80832e37783f12c05db7c8849e2.ttf"
+    },
+    {
+      "key": "e20945d7c929279ef7a6f1db184a4470",
+      "hash": "fh3QPdTOkLZYBSVUzXRZ3xZxZxc4mlUvpMbVal-JM-Y",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "e20945d7c929279ef7a6f1db184a4470.ttf"
+    },
+    {
+      "key": "b4eb097d35f44ed943676fd56f6bdc51",
+      "hash": "-iq30lV4GbK_5QCeRoRO-nFwzxd753NdQ6oqwSlfHVQ",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "b4eb097d35f44ed943676fd56f6bdc51.ttf"
+    },
+    {
+      "key": "6e435534bd35da5fef04168860a9b8fa",
+      "hash": "YeirpaTpgf4iz3yOi82-oAR251xiw38Bv37jM2HWhCg",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "6e435534bd35da5fef04168860a9b8fa.ttf"
+    },
+    {
+      "key": "4e85bc9ebe07e0340c9c4fc2f6c38908",
+      "hash": "7xSfCL3S_wmk4shXNHa3sPP7sVtiOVSt5ZiZ5xdb7do",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "4e85bc9ebe07e0340c9c4fc2f6c38908.ttf"
+    },
+    {
+      "key": "871378c6eab492a3e689a9385dc45a12",
+      "hash": "m8TZ9emU53S9w--amofadJr19QuGFHPvfRzD1vgikmc",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "871378c6eab492a3e689a9385dc45a12.ttf"
+    },
+    {
+      "key": "d2285965fe34b05465047401b8595dd0",
+      "hash": "P1Ad2wXHCCm7tRz-nKn_9X854GBFfCV7PM8l33Z_CHA",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "d2285965fe34b05465047401b8595dd0.ttf"
+    },
+    {
+      "key": "1681f34aaca71b8dfb70756bca331eb2",
+      "hash": "3Y7kA7vL9eWLd9ykrAPrr6E6KEo9h9jqnKSQQ1qG-kg",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "file": "1681f34aaca71b8dfb70756bca331eb2.ttf"
+    }
+  ],
+  "metadata": {},
+  "extra": {
+    "expoClient": {
+      "name": "RestoPilot Owner",
+      "slug": "restopilot-owner",
+      "version": "1.0.0",
+      "orientation": "portrait",
+      "icon": "./assets/icon.png",
+      "userInterfaceStyle": "light",
+      "runtimeVersion": "1.0.0",
+      "updates": {
+        "enabled": true,
+        "checkAutomatically": "ON_LOAD",
+        "fallbackToCacheTimeout": 0,
+        "url": "https://restopilot-backend-production-cf5e.up.railway.app/api/v1/ota/manifest"
+      },
+      "ios": {
+        "supportsTablet": true,
+        "bundleIdentifier": "com.restopilot.owner"
+      },
+      "android": {
+        "package": "com.restopilot.owner",
+        "versionCode": 1,
+        "permissions": [
+          "POST_NOTIFICATIONS",
+          "RECEIVE_BOOT_COMPLETED",
+          "VIBRATE"
+        ],
+        "adaptiveIcon": {
+          "backgroundColor": "#FFFFFF",
+          "foregroundImage": "./assets/android-icon-foreground.png",
+          "backgroundImage": "./assets/android-icon-background.png"
+        },
+        "predictiveBackGestureEnabled": false
+      },
+      "web": {
+        "favicon": "./assets/favicon.png"
+      },
+      "plugins": [
+        "expo-sharing",
+        [
+          "expo-notifications",
+          {
+            "color": "#EA580C"
+          }
+        ],
+        "expo-updates"
+      ]
+    }
+  }
+}

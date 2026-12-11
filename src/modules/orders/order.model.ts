@@ -94,6 +94,9 @@ export interface IOrder extends Document {
     timestamp: Date;
     details?: string;
   }[];
+  isDeleted?: boolean;
+  deletedAt?: Date;
+  deletedBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -170,12 +173,16 @@ const OrderSchema = new Schema<IOrder>(
       default: [],
     },
     orderActivity: [OrderActivitySchema],
+    isDeleted: { type: Boolean, default: false },
+    deletedAt: { type: Date },
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );
 
 OrderSchema.index({ restaurantId: 1, orderNumber: 1 }, { unique: true });
 OrderSchema.index({ restaurantId: 1, createdAt: -1 });
+OrderSchema.index({ restaurantId: 1, isDeleted: 1, createdAt: -1 });
 OrderSchema.index({ restaurantId: 1, tableId: 1, orderStatus: 1 });
 OrderSchema.index({ restaurantId: 1, orderStatus: 1 });
 OrderSchema.index({ restaurantId: 1, orderSource: 1, createdAt: -1 });

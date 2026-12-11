@@ -20,4 +20,7 @@ router.post('/:orderId/send', authorize(UserRole.OWNER, UserRole.MANAGER, UserRo
 router.patch('/:orderId/status', authorize(UserRole.OWNER, UserRole.MANAGER, UserRole.KITCHEN), OrderController.updateOrderStatus);
 router.post('/:orderId/approve-bill', authorize(UserRole.OWNER, UserRole.MANAGER), OrderController.approveBillRequest);
 
+// Soft-delete order (Admin / Owner / Manager)
+router.delete('/:orderId', authorize(UserRole.OWNER, UserRole.MANAGER, UserRole.SUPER_ADMIN), OrderController.deleteOrder);
+
 export default router;

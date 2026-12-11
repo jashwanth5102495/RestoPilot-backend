@@ -1568,6 +1568,7 @@ export class PublicController {
 
       const completedOrders = await Order.find({
         restaurantId: restaurant._id,
+        isDeleted: { $ne: true },
         orderStatus: OrderStatus.COMPLETED
       })
         .sort({ createdAt: -1 })
@@ -1591,6 +1592,7 @@ export class PublicController {
 
       for (const b of bills) {
         const matchedOrder = b.orderId ? orderMap.get(b.orderId.toString()) : null;
+        if (matchedOrder?.isDeleted) continue;
         if (b.orderId) seenOrderIds.add(b.orderId.toString());
         const tableInfo = matchedOrder?.tableId ? tableMap.get(matchedOrder.tableId.toString()) : undefined;
 

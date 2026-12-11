@@ -83,7 +83,7 @@ export class RestaurantService {
       dateFilter = {};
     }
 
-    const orderMatchQuery: any = { restaurantId: { $in: targetIds } };
+    const orderMatchQuery: any = { restaurantId: { $in: targetIds }, isDeleted: { $ne: true } };
     if (Object.keys(dateFilter).length > 0) {
       orderMatchQuery.createdAt = dateFilter;
     }
@@ -124,6 +124,7 @@ export class RestaurantService {
         { 
           $match: { 
             restaurantId: { $in: targetIds },
+            isDeleted: { $ne: true },
             orderStatus: { $nin: ['DRAFT', 'CANCELLED'] },
             createdAt: { 
               $gte: new Date(new Date(new Date(new Date().getTime() + 5.5*60*60*1000).setUTCDate(new Date(new Date().getTime() + 5.5*60*60*1000).getUTCDate() - 6) - 5.5*60*60*1000).setUTCHours(0,0,0,0)) 

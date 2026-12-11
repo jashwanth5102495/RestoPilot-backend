@@ -14,7 +14,8 @@ import {
   getTimezoneOffsetString,
   sendRestaurantShiftReport,
 } from './cron.service';
-import { PdfService, ReportData } from './pdf.service';
+import { PdfService } from './pdf.service';
+import { buildCustomDateRangeReportData } from './custom-report.service';
 
 function parseCustomDateRange(fromDateRaw: unknown, toDateRaw: unknown, tz: string) {
   const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,6 +29,13 @@ function parseCustomDateRange(fromDateRaw: unknown, toDateRaw: unknown, tz: stri
 
   if (fromDate > toDate) {
     throw new Error('From Date cannot be after To Date.');
+  }
+
+  const [fy, fm, fd] = fromDate.split('-').map(Number);
+  const [ty, tm, td] = toDate.split('-').map(Number);
+  const diffDays = Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000) + 1;
+  if (diffDays > 93) {
+    throw new Error('Date range cannot exceed 93 days for detailed daily reports.');
   }
 
   const offset = getTimezoneOffsetString(tz);
@@ -241,6 +249,7 @@ export class NotificationController {
           {
             $match: {
               restaurantId: restObjId,
+              isDeleted: { $ne: true },
               createdAt: { $gte: sevenDaysStart, $lte: now },
               paymentStatus: PaymentStatus.PAID,
               orderStatus: { $ne: OrderStatus.CANCELLED },
@@ -259,6 +268,7 @@ export class NotificationController {
         ]),
         Order.countDocuments({
           restaurantId: restObjId,
+          isDeleted: { $ne: true },
           orderStatus: { $nin: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
         }),
         Table.countDocuments({
@@ -392,58 +402,74 @@ export class NotificationController {
       }
 
       const tz = restaurant.timezone || 'Asia/Kolkata';
-      const { fromDate, toDate, startTime, endTime, offset } = parseCustomDateRange(
+      const { fromDate, toDate } = parseCustomDateRange(
         req.query.fromDate,
         req.query.toDate,
         tz
       );
 
-      const { DrinkItem } = await import('../drinks/drink.model');
-      const restObjId = new mongoose.Types.ObjectId(restaurantId);
+      const report = await buildCustomDateRangeReportData(restaurant, fromDate, toDate);
 
-      const [drinks, ingredients, dailyBreakdown] = await Promise.all([
-        DrinkItem.find({ restaurantId: restObjId, isDeleted: { $ne: true } }).sort({ category: 1, name: 1 }).lean(),
-        Ingredient.find({ restaurantId: restObjId, isDeleted: { $ne: true } }).sort({ name: 1 }).lean(),
-        Order.aggregate([
-          {
-            $match: {
-              restaurantId: restObjId,
-              createdAt: { $gte: startTime, $lte: endTime },
-              paymentStatus: PaymentStatus.PAID,
-              orderStatus: { $ne: OrderStatus.CANCELLED },
-            },
-          },
-          {
-            $group: {
-              _id: {
-                $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: offset },
-              },
-              totalSales: { $sum: '$total' },
-              ordersCount: { $sum: 1 },
-            },
-          },
-          { $sort: { _id: 1 } },
-        ]),
-      ]);
-
-      const periodData = await fetchPeriodData(restObjId, startTime, endTime, drinks);
-
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.status(200).json({
         success: true,
         data: {
-          restaurantName: restaurant.name,
-          fromDate,
-          toDate,
-          sales: periodData.sales,
-          topDishes: periodData.topDishes,
-          drinks: periodData.drinks,
-          dailyBreakdown: dailyBreakdown.map((d: any) => ({
-            date: d._id,
-            totalSales: Number((d.totalSales || 0).toFixed(2)),
-            ordersCount: d.ordersCount || 0,
+          restaurantName: report.restaurantName,
+          fromDate: report.fromDate,
+          toDate: report.toDate,
+          isSingleDay: report.isSingleDay,
+          totalDays: report.totalDays,
+          sales: {
+            totalSales: report.overall.totalSales,
+            foodSales: report.overall.foodSales,
+            drinksSales: report.overall.drinksSales,
+            cash: report.overall.cash,
+            card: report.overall.card,
+            upi: report.overall.upi,
+            onlinePayment: report.overall.online,
+            otherPayment: report.overall.other,
+            totalDiscounts: report.overall.discounts,
+            totalTaxes: report.overall.taxes,
+            onlineOrdersCount: report.overall.onlineOrders,
+            posOrdersCount: report.overall.posOrders,
+            totalOrders: report.overall.totalOrders,
+            completedOrders: report.overall.completedOrders,
+            cancelledOrders: report.overall.cancelledOrders,
+            completionRate: report.overall.completionRate,
+            avgOrderValue: report.overall.avgOrderValue,
+            dailyAvgSales: report.overall.dailyAvgSales,
+          },
+          drinks: {
+            totalSoldUnits: report.overall.drinksUnitsSold,
+            totalRestockedUnits: report.overall.drinksRestockedUnits,
+            totalDrinksRevenue: report.overall.drinksSales,
+            totalDrinksCost: report.overall.drinksCost,
+            totalDrinksProfit: report.overall.drinksProfit,
+            drinksMargin: report.overall.drinksMargin,
+          },
+          topDishes: report.overall.topItems.map((it) => ({
+            name: it.name,
+            type: it.type,
+            category: it.category,
+            qty: it.qty,
+            revenue: it.revenue,
           })),
-          drinksStockCount: drinks.length,
-          ingredientsCount: ingredients.length,
+          categories: report.overall.categories,
+          hourly: report.overall.hourly,
+          dailyBreakdown: report.days.map((d) => ({
+            date: d.date,
+            displayDate: d.displayDate,
+            weekday: d.weekday,
+            foodSales: d.foodSales,
+            drinksSales: d.drinksSales,
+            totalSales: d.totalSales,
+            ordersCount: d.totalOrders,
+            completedOrders: d.completedOrders,
+            drinksUnitsSold: d.drinksUnitsSold,
+            drinksProfit: d.drinksProfit,
+          })),
+          drinksStockCount: report.drinksInventory.length,
+          ingredientsCount: report.ingredientsCount,
         },
       });
     } catch (error: any) {
@@ -464,88 +490,29 @@ export class NotificationController {
       }
 
       const tz = restaurant.timezone || 'Asia/Kolkata';
-      const { fromDate, toDate, startTime, endTime } = parseCustomDateRange(
+      const { fromDate, toDate } = parseCustomDateRange(
         req.query.fromDate,
         req.query.toDate,
         tz
       );
 
-      const { DrinkItem } = await import('../drinks/drink.model');
-      const restObjId = new mongoose.Types.ObjectId(restaurantId);
+      const reportData = await buildCustomDateRangeReportData(restaurant, fromDate, toDate);
 
-      const [drinks, ingredients] = await Promise.all([
-        DrinkItem.find({ restaurantId: restObjId, isDeleted: { $ne: true } }).sort({ category: 1, name: 1 }).lean(),
-        Ingredient.find({ restaurantId: restObjId, isDeleted: { $ne: true } }).sort({ name: 1 }).lean(),
-      ]);
-
-      const periodData = await fetchPeriodData(restObjId, startTime, endTime, drinks);
-
-      let totalDrinkUnitsInStock = 0;
-      const drinksInventory = drinks.map((d: any) => {
-        const log = periodData.drinkSoldMap.get(d._id.toString()) || { soldQty: 0, restockedQty: 0 };
-        const stock = Number(d.currentStock || 0);
-        const sp = Number(d.price || 0);
-        const cp = Number(d.cost || 0);
-        totalDrinkUnitsInStock += stock;
-        return {
-          name: d.name,
-          category: d.category || 'Drinks',
-          currentStock: stock,
-          unit: d.unit || 'bottle',
-          sold: log.soldQty,
-          restocked: log.restockedQty,
-          costPrice: cp,
-          sellingPrice: sp,
-          revenue: log.soldQty * sp,
-          cost: log.soldQty * cp,
-          profit: log.soldQty * (sp - cp),
-        };
-      });
-
-      const reportData: ReportData = {
-        restaurantName: restaurant.name,
-        shiftTitle: `Custom Date Range Sales & Stock Report`,
-        date: `${fromDate} to ${toDate}`,
-        sales: {
-          total: periodData.sales.totalSales,
-          cash: periodData.sales.cash,
-          card: periodData.sales.card,
-          upi: periodData.sales.upi,
-          online: periodData.sales.onlinePayment,
-          other: periodData.sales.otherPayment,
-          discounts: periodData.sales.totalDiscounts,
-          taxes: periodData.sales.totalTaxes,
-          onlineOrders: periodData.sales.onlineOrdersCount,
-          posOrders: periodData.sales.posOrdersCount,
-          avgOrderValue: periodData.sales.avgOrderValue,
-        },
-        topDishes: periodData.topDishes.map((td) => ({ name: td.name, qty: td.qty, total: td.revenue })),
-        drinksSummary: {
-          totalSoldUnits: periodData.drinks.totalSoldUnits,
-          totalRestockedUnits: periodData.drinks.totalRestockedUnits,
-          totalRevenue: periodData.drinks.totalDrinksRevenue,
-          totalCost: periodData.drinks.totalDrinksCost,
-          totalProfit: periodData.drinks.totalDrinksProfit,
-          margin: periodData.drinks.drinksMargin,
-          totalStockUnits: totalDrinkUnitsInStock,
-        },
-        drinksInventory,
-        inventory: ingredients.map((ing: any) => ({
-          name: ing.name,
-          quantity: Number(ing.currentStock || 0),
-          unit: ing.unit || 'unit',
-        })),
-      };
-
-      const fileName = `RestoPilot-Report-${fromDate}-to-${toDate}.pdf`;
+      const fileName =
+        fromDate === toDate
+          ? `RestoPilot-Daily-Report-${fromDate}.pdf`
+          : `RestoPilot-Report-${fromDate}-to-${toDate}.pdf`;
       tempPdfPath = path.join(os.tmpdir(), `custom-report-${restaurant._id}-${Date.now()}.pdf`);
 
-      await PdfService.generateDailyReport(reportData, tempPdfPath);
+      await PdfService.generateVisualCustomReport(reportData, tempPdfPath);
       const pdfBuffer = fs.readFileSync(tempPdfPath);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       res.setHeader('Content-Length', pdfBuffer.length);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       return res.status(200).send(pdfBuffer);
     } catch (error: any) {
       if (error?.message?.includes('Date')) {

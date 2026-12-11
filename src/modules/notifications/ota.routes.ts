@@ -31,7 +31,7 @@ router.get('/manifest', (req: Request, res: Response) => {
     res.setHeader('expo-protocol-version', '1');
     res.setHeader('expo-sfv-version', '0');
     res.setHeader('cache-control', 'private, max-age=0');
-    return res.status(200).json({ type: 'noUpdateAvailable' });
+    return res.status(204).end();
   }
 
   try {
@@ -40,13 +40,15 @@ router.get('/manifest', (req: Request, res: Response) => {
       res.setHeader('expo-protocol-version', '1');
       res.setHeader('expo-sfv-version', '0');
       res.setHeader('cache-control', 'private, max-age=0');
-      return res.status(200).json({ type: 'noUpdateAvailable' });
+      return res.status(204).end();
     }
 
-    const baseUrl = `${req.protocol}://${req.get('host')}/api/v1/ota/assets/${encodeURIComponent(runtimeVersion)}/${encodeURIComponent(platform)}`;
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+    const baseUrl = `${proto}://${req.get('host')}/api/v1/ota/assets/${encodeURIComponent(runtimeVersion)}/${encodeURIComponent(platform)}`;
     const launchAssetPath = path.join(releaseDir, raw.launchAssetFile);
     if (!fs.existsSync(launchAssetPath)) {
-      return res.status(200).json({ type: 'noUpdateAvailable' });
+      res.setHeader('expo-protocol-version', '1');
+      return res.status(204).end();
     }
 
     const manifestPayload = {
@@ -57,12 +59,13 @@ router.get('/manifest', (req: Request, res: Response) => {
         hash: raw.launchAssetHash || getFileSha256Base64Url(launchAssetPath),
         key: raw.launchAssetKey || path.basename(raw.launchAssetFile),
         contentType: 'application/javascript',
+        fileExtension: path.extname(raw.launchAssetFile) || '.hbc',
         url: `${baseUrl}/${encodeURIComponent(raw.launchAssetFile)}`,
       },
       assets: Array.isArray(raw.assets)
-        ? raw.assets.map((a: any) => ({
-            ...a,
-            url: `${baseUrl}/${encodeURIComponent(a.file)}`,
+        ? raw.assets.map(({ file, ...rest }: any) => ({
+            ...rest,
+            url: `${baseUrl}/${encodeURIComponent(file)}`,
           }))
         : [],
       metadata: raw.metadata || {},
@@ -77,7 +80,7 @@ router.get('/manifest', (req: Request, res: Response) => {
   } catch {
     res.setHeader('expo-protocol-version', '1');
     res.setHeader('expo-sfv-version', '0');
-    return res.status(200).json({ type: 'noUpdateAvailable' });
+    return res.status(204).end();
   }
 });
 
